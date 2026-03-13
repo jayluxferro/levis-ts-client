@@ -15,6 +15,7 @@ Status: initial implementation scaffold aligned with the P2P-ICN protocol draft 
 - 16-bit Internet checksum helper
 - Fragmentation/reassembly utilities for MTU-limited transport
 - Browser WebSocket client wrapper (`LevisBrowserClient`)
+- Node/WebSocket bridge helper for local protocol integration tests (`createLevisBridge`)
 
 ## Install
 ```bash
@@ -33,13 +34,46 @@ await client.sendInterest("sensor/temperature");
 client.close();
 ```
 
+## Browser demo
+Terminal 1: start the local WebSocket bridge.
+
+```bash
+cd research/projects/levis-ts-client
+npm install
+npm run demo:bridge
+```
+
+Terminal 2: build once, serve the repo root, then open the demo page.
+
+```bash
+cd research/projects/levis-ts-client
+npm run build
+python3 -m http.server 4173
+# open http://127.0.0.1:4173/demo/browser-demo.html
+```
+
+Notes:
+- The browser demo loads `dist/demo/browser-demo.js`, so rebuild after TypeScript changes.
+- For browser-only consumers, import `@sperix/levis-ts-client/browser` to avoid the Node-only bridge export path.
+
+## Validation
+```bash
+cd research/projects/levis-ts-client
+npm install
+npm run check
+npm test
+npm run demo:packet
+npm run demo:bridge
+```
+
 ## Notes
-- Current `blake2b224()` function uses a temporary SHA-256 truncation fallback for browser portability.
-- Before release, replace with strict Blake2b-224 implementation to match protocol exactly.
-- Add interoperability tests against canonical levis wire captures.
+- `blake2b224()` now uses a strict Blake2b-224 implementation via `@noble/hashes`.
+- Packet encode/decode, checksum validation, fragmentation, hash length checks, and bridge acknowledgment flow are covered by tests.
+- `createLevisBridge()` spins up a small `ws://` bridge that decodes incoming packets and returns an acknowledgment packet by default.
+- `demo/browser-demo.html` is a minimal browser-facing page for driving the compiled `LevisBrowserClient` against the local bridge.
+- Add interoperability tests against canonical levis wire captures before release.
 
 ## Next tasks
-1. Add proper Blake2b-224 implementation package.
-2. Build a small Node/WebSocket bridge for local protocol integration testing.
-3. Add unit + wire-format tests for cross-language compatibility.
-4. Publish under `@jayluxferro` scope when validation passes.
+1. Add canonical wire-capture fixtures and interoperability tests for cross-language compatibility.
+2. Extend bridge behavior beyond default acknowledgments (interest routing + response mapping).
+3. Publish under `@jayluxferro` scope when validation passes.

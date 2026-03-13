@@ -5,14 +5,40 @@
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "default": "./dist/browser.js"
+    }
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "node --test dist/test/*.test.js",
-    "check": "tsc -p tsconfig.json --noEmit"
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "demo:packet": "npm run build && node dist/demo/packet-demo.js",
+    "demo:bridge": "npm run build && node dist/demo/bridge-demo.js",
+    "demo:browser": "npm run build && python3 -m http.server 4173"
   },
-  "keywords": ["levis", "limp", "iot", "protocol", "typescript", "browser"],
+  "keywords": [
+    "levis",
+    "limp",
+    "iot",
+    "protocol",
+    "typescript",
+    "browser"
+  ],
   "license": "MIT",
   "devDependencies": {
+    "@types/node": "^25.3.5",
+    "@types/ws": "^8.18.1",
     "typescript": "^5.6.3"
+  },
+  "dependencies": {
+    "@noble/hashes": "^2.0.1",
+    "ws": "^8.18.3"
   }
 }

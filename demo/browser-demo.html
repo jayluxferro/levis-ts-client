@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Levis Browser Demo</title>
+    <style>
+      :root { color-scheme: dark; }
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 2rem auto;
+        max-width: 52rem;
+        padding: 0 1rem;
+        line-height: 1.4;
+        background: #111827;
+        color: #e5e7eb;
+      }
+      .card {
+        background: #1f2937;
+        border: 1px solid #374151;
+        border-radius: 12px;
+        padding: 1rem;
+        margin-bottom: 1rem;
+      }
+      label { display: block; margin-bottom: 0.75rem; }
+      input {
+        width: 100%;
+        box-sizing: border-box;
+        margin-top: 0.25rem;
+        padding: 0.65rem;
+        border-radius: 8px;
+        border: 1px solid #4b5563;
+        background: #111827;
+        color: inherit;
+      }
+      button {
+        padding: 0.65rem 1rem;
+        border-radius: 8px;
+        border: 0;
+        cursor: pointer;
+        margin-right: 0.5rem;
+      }
+      button[data-connect] { background: #2563eb; color: white; }
+      button[data-disconnect] { background: #4b5563; color: white; }
+      pre {
+        white-space: pre-wrap;
+        word-break: break-word;
+        min-height: 10rem;
+        margin: 0;
+      }
+      code { color: #93c5fd; }
+    </style>
+  </head>
+  <body>
+    <h1>Levis browser client demo</h1>
+    <p>
+      Minimal browser page for the existing <code>LevisBrowserClient</code> talking to the local
+      WebSocket bridge.
+    </p>
+
+    <section class="card">
+      <p><strong>Status:</strong> <span data-status></span></p>
+      <label>
+        Bridge URL
+        <input name="url" value="ws://127.0.0.1:8080" />
+      </label>
+      <button type="button" data-connect>Connect</button>
+      <button type="button" data-disconnect disabled>Disconnect</button>
+    </section>
+
+    <form class="card" data-form>
+      <label>
+        Interest name
+        <input name="interest" value="sensor/temperature" />
+      </label>
+      <label>
+        Optional payload text
+        <input name="payload" value="hello from the browser" />
+      </label>
+      <button type="submit">Send interest packet</button>
+    </form>
+
+    <section class="card">
+      <h2>Log</h2>
+      <pre data-log></pre>
+    </section>
+
+    <script type="module" src="../dist/demo/browser-demo.js"></script>
+  </body>
+</html>

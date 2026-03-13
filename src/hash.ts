@@ -1,8 +1,7 @@
-export async function blake2b224(input: string): Promise<Uint8Array> {
-  // Browser-first path: rely on SubtleCrypto SHA-256 fallback when Blake2b is not available.
-  // TODO: replace with dedicated blake2b implementation package for strict protocol compatibility.
-  const enc = new TextEncoder();
-  const bytes = enc.encode(input);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return new Uint8Array(digest).slice(0, 28);
+import { blake2b } from "@noble/hashes/blake2.js";
+
+export async function blake2b224(input: string | Uint8Array): Promise<Uint8Array> {
+  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
+  const digest = blake2b(bytes, { dkLen: 28 });
+  return Uint8Array.from(digest);
 }

@@ -49,7 +49,7 @@ export function decodePacket(bytes: Uint8Array): LevisPacket {
   const optionalData = bytes.length > FIXED_HEADER_LEN ? bytes.slice(FIXED_HEADER_LEN) : undefined;
 
   const verify = bytes.slice();
-  const vv = new DataView(verify.buffer);
+  const vv = new DataView(verify.buffer, verify.byteOffset, verify.byteLength);
   vv.setUint16(37, 0, false);
   const computed = internetChecksum16(verify);
   if (computed !== checksum) {
