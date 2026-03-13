@@ -68,12 +68,12 @@ npm run demo:bridge
 
 ## Notes
 - `blake2b224()` now uses a strict Blake2b-224 implementation via `@noble/hashes`.
-- Packet encode/decode, checksum validation, fragmentation, hash length checks, and bridge acknowledgment flow are covered by tests.
+- Packet encode/decode, checksum validation, fragmentation, hash length checks, bridge acknowledgment flow, and canonical wire fixtures are covered by tests.
 - `createLevisBridge()` spins up a small `ws://` bridge that decodes incoming packets and returns an acknowledgment packet by default.
 - `demo/browser-demo.html` is a minimal browser-facing page for driving the compiled `LevisBrowserClient` against the local bridge.
-- Add interoperability tests against canonical levis wire captures before release.
+- `fixtures/request-v1.json` and `fixtures/ack-v1.json` provide stable packet captures for interoperability checks.
 
 ## Next tasks
-1. Add canonical wire-capture fixtures and interoperability tests for cross-language compatibility.
+1. Add additional fixture variants covering fragmentation and discovery/response flows.
 2. Extend bridge behavior beyond default acknowledgments (interest routing + response mapping).
 3. Publish under `@jayluxferro` scope when validation passes.

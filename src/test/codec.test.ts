@@ -1,10 +1,31 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import { encodePacket, decodePacket } from "../codec.js";
 import { fragmentPacket, reassembleFragments } from "../fragmentation.js";
 import { blake2b224 } from "../hash.js";
 import { MessageType } from "../types.js";
+
+interface PacketFixture {
+  name: string;
+  ndnPayloadHashHex: string;
+  msgType: number;
+  seqNum: number;
+  seqLen: number;
+  payloadUtf8: string;
+  optionalDataHex: string;
+  packetHex: string;
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  return Uint8Array.from(Buffer.from(hex, "hex"));
+}
+
+function loadFixture(name: string): PacketFixture {
+  const url = new URL(`../../fixtures/${name}.json`, import.meta.url);
+  return JSON.parse(readFileSync(url, "utf8")) as PacketFixture;
+}
 
 test("blake2b224 returns 28-byte digest deterministically", async () => {
   const a = await blake2b224("sensor/temperature");
@@ -49,6 +70,32 @@ test("decode rejects tampered packet checksum", async () => {
   encoded[encoded.length - 1] ^= 0xff;
 
   assert.throws(() => decodePacket(encoded), /checksum mismatch/);
+});
+
+test("canonical request fixture encodes to exact wire bytes", () => {
+  const fixture = loadFixture("request-v1");
+  const packet = {
+    ndnPayloadHash: hexToBytes(fixture.ndnPayloadHashHex),
+    msgType: fixture.msgType,
+    seqNum: fixture.seqNum,
+    seqLen: fixture.seqLen,
+    checksum: 0,
+    optionalData: new TextEncoder().encode(fixture.payloadUtf8),
+  };
+
+  const encoded = encodePacket(packet);
+  assert.equal(Buffer.from(encoded).toString("hex"), fixture.packetHex);
+});
+
+test("canonical request fixture decodes back to the expected fields", () => {
+  const fixture = loadFixture("request-v1");
+  const decoded = decodePacket(hexToBytes(fixture.packetHex));
+
+  assert.equal(Buffer.from(decoded.ndnPayloadHash).toString("hex"), fixture.ndnPayloadHashHex);
+  assert.equal(decoded.msgType, fixture.msgType);
+  assert.equal(decoded.seqNum, fixture.seqNum);
+  assert.equal(decoded.seqLen, fixture.seqLen);
+  assert.equal(Buffer.from(decoded.optionalData ?? new Uint8Array()).toString("hex"), fixture.optionalDataHex);
 });
 
 test("fragmentation and reassembly recover original payload", async () => {

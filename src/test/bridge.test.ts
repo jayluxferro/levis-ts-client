@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import { WebSocket, type RawData } from "ws";
 
@@ -7,6 +8,23 @@ import { createLevisBridge } from "../bridge.js";
 import { decodePacket, encodePacket } from "../codec.js";
 import { blake2b224 } from "../hash.js";
 import { MessageType } from "../types.js";
+
+interface PacketFixture {
+  packetHex: string;
+  msgType: number;
+  seqNum: number;
+  seqLen: number;
+  payloadUtf8: string;
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  return Uint8Array.from(Buffer.from(hex, "hex"));
+}
+
+function loadFixture(name: string): PacketFixture {
+  const url = new URL(`../../fixtures/${name}.json`, import.meta.url);
+  return JSON.parse(readFileSync(url, "utf8")) as PacketFixture;
+}
 
 test("bridge acknowledges valid binary packets", async () => {
   const bridge = await createLevisBridge({ port: 0, ackPayload: "bridge-ok", logger: { log() {}, error() {} } });
@@ -44,6 +62,42 @@ test("bridge acknowledges valid binary packets", async () => {
     assert.equal(response.seqNum, 11);
     assert.equal(response.seqLen, 12);
     assert.equal(new TextDecoder().decode(response.optionalData), "bridge-ok");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("bridge response matches canonical acknowledgment fixture", async () => {
+  const request = loadFixture("request-v1");
+  const ack = loadFixture("ack-v1");
+  const bridge = await createLevisBridge({ port: 0, ackPayload: ack.payloadUtf8, logger: { log() {}, error() {} } });
+
+  try {
+    const responseBytes = await new Promise<Uint8Array>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${bridge.port}`);
+
+      ws.on("open", () => {
+        ws.send(hexToBytes(request.packetHex));
+      });
+
+      ws.on("message", (data: RawData, isBinary: boolean) => {
+        if (!isBinary) {
+          reject(new Error("expected binary bridge response"));
+          return;
+        }
+        resolve(data instanceof Uint8Array ? data : Array.isArray(data) ? Buffer.concat(data) : new Uint8Array(data));
+        ws.close();
+      });
+
+      ws.on("error", reject);
+    });
+
+    assert.equal(Buffer.from(responseBytes).toString("hex"), ack.packetHex);
+    const decoded = decodePacket(responseBytes);
+    assert.equal(decoded.msgType, ack.msgType);
+    assert.equal(decoded.seqNum, ack.seqNum);
+    assert.equal(decoded.seqLen, ack.seqLen);
+    assert.equal(new TextDecoder().decode(decoded.optionalData), ack.payloadUtf8);
   } finally {
     await bridge.close();
   }

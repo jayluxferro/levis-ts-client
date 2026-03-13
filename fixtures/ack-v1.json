@@ -1,0 +1,10 @@
+{
+  "name": "ack-v1",
+  "ndnPayloadHashHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b",
+  "msgType": 4,
+  "seqNum": 7,
+  "seqLen": 9,
+  "payloadUtf8": "bridge-ok",
+  "optionalDataHex": "6272696467652d6f6b",
+  "packetHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b040000000700000009896f6272696467652d6f6b"
+}
