@@ -18,13 +18,26 @@ interface PacketFixture {
   packetHex: string;
 }
 
+interface FragmentFixture {
+  name: string;
+  ndnPayloadHashHex: string;
+  msgType: number;
+  mtu: number;
+  headerBytes: number;
+  payloadUtf8: string;
+  optionalDataHex: string;
+  fragmentCount: number;
+  fragmentPacketHex: string[];
+  reassembledPacketHex: string;
+}
+
 function hexToBytes(hex: string): Uint8Array {
   return Uint8Array.from(Buffer.from(hex, "hex"));
 }
 
-function loadFixture(name: string): PacketFixture {
+function loadFixture<T>(name: string): T {
   const url = new URL(`../../fixtures/${name}.json`, import.meta.url);
-  return JSON.parse(readFileSync(url, "utf8")) as PacketFixture;
+  return JSON.parse(readFileSync(url, "utf8")) as T;
 }
 
 test("blake2b224 returns 28-byte digest deterministically", async () => {
@@ -73,7 +86,7 @@ test("decode rejects tampered packet checksum", async () => {
 });
 
 test("canonical request fixture encodes to exact wire bytes", () => {
-  const fixture = loadFixture("request-v1");
+  const fixture = loadFixture<PacketFixture>("request-v1");
   const packet = {
     ndnPayloadHash: hexToBytes(fixture.ndnPayloadHashHex),
     msgType: fixture.msgType,
@@ -88,7 +101,7 @@ test("canonical request fixture encodes to exact wire bytes", () => {
 });
 
 test("canonical request fixture decodes back to the expected fields", () => {
-  const fixture = loadFixture("request-v1");
+  const fixture = loadFixture<PacketFixture>("request-v1");
   const decoded = decodePacket(hexToBytes(fixture.packetHex));
 
   assert.equal(Buffer.from(decoded.ndnPayloadHash).toString("hex"), fixture.ndnPayloadHashHex);
@@ -96,6 +109,29 @@ test("canonical request fixture decodes back to the expected fields", () => {
   assert.equal(decoded.seqNum, fixture.seqNum);
   assert.equal(decoded.seqLen, fixture.seqLen);
   assert.equal(Buffer.from(decoded.optionalData ?? new Uint8Array()).toString("hex"), fixture.optionalDataHex);
+});
+
+test("canonical fragmentation fixture matches exact wire bytes and reassembles", () => {
+  const fixture = loadFixture<FragmentFixture>("response-fragments-v1");
+  const packet = {
+    ndnPayloadHash: hexToBytes(fixture.ndnPayloadHashHex),
+    msgType: fixture.msgType,
+    seqNum: 0,
+    seqLen: 1,
+    checksum: 0,
+    optionalData: new TextEncoder().encode(fixture.payloadUtf8),
+  };
+
+  const fragments = fragmentPacket(packet, { mtu: fixture.mtu, headerBytes: fixture.headerBytes });
+  assert.equal(fragments.length, fixture.fragmentCount);
+  assert.deepEqual(
+    fragments.map((fragment) => Buffer.from(fragment).toString("hex")),
+    fixture.fragmentPacketHex,
+  );
+
+  const rebuilt = reassembleFragments(fragments);
+  assert.deepEqual(Buffer.from(rebuilt.optionalData ?? new Uint8Array()).toString("hex"), fixture.optionalDataHex);
+  assert.equal(Buffer.from(encodePacket(rebuilt)).toString("hex"), fixture.reassembledPacketHex);
 });
 
 test("fragmentation and reassembly recover original payload", async () => {

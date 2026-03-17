@@ -1,0 +1,10 @@
+{
+  "name": "discovery-request-v1",
+  "ndnPayloadHashHex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b",
+  "msgType": 0,
+  "seqNum": 0,
+  "seqLen": 1,
+  "payloadUtf8": "who-is-there",
+  "optionalDataHex": "77686f2d69732d7468657265",
+  "packetHex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b0000000000000000011f0277686f2d69732d7468657265"
+}
