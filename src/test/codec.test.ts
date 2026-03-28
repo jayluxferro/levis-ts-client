@@ -31,6 +31,19 @@ interface FragmentFixture {
   reassembledPacketHex: string;
 }
 
+interface LegacyPacketFixture {
+  name: string;
+  wireFormat: string;
+  headerBytes: number;
+  version: number;
+  type: string;
+  code: string;
+  contentFormat: string;
+  messageId: number;
+  payloadUtf8: string;
+  packetHex: string;
+}
+
 function hexToBytes(hex: string): Uint8Array {
   return Uint8Array.from(Buffer.from(hex, "hex"));
 }
@@ -48,6 +61,20 @@ test("blake2b224 returns 28-byte digest deterministically", async () => {
   assert.equal(a.length, 28);
   assert.deepEqual(a, b);
   assert.notDeepEqual(a, c);
+});
+
+test("encode rejects hashes that are not 28 bytes long", () => {
+  assert.throws(
+    () =>
+      encodePacket({
+        ndnPayloadHash: new Uint8Array(27),
+        msgType: MessageType.Request,
+        seqNum: 0,
+        seqLen: 1,
+        checksum: 0,
+      }),
+    /28 bytes/,
+  );
 });
 
 test("encode/decode round-trip preserves packet fields", async () => {
@@ -152,4 +179,11 @@ test("fragmentation and reassembly recover original payload", async () => {
   assert.deepEqual(Array.from(rebuilt.optionalData ?? new Uint8Array()), Array.from(payload));
   assert.equal(rebuilt.seqNum, 0);
   assert.equal(rebuilt.seqLen, fragments.length);
+});
+
+test("legacy Go LiMP request and ack fixtures are rejected by the modern TS codec boundary", () => {
+  for (const fixtureName of ["legacy-go-confirmable-get-v1", "legacy-go-ack-v1"] as const) {
+    const fixture = loadFixture<LegacyPacketFixture>(fixtureName);
+    assert.throws(() => decodePacket(hexToBytes(fixture.packetHex)), /packet too short/);
+  }
 });

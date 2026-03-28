@@ -26,7 +26,7 @@ npm run build
 
 ## Use
 ```ts
-import { LevisBrowserClient } from "@sperix/levis-ts-client";
+import { LevisBrowserClient } from "@sperix/levis-ts-client/browser";
 
 const client = new LevisBrowserClient({ url: "ws://localhost:8080" });
 await client.connect();
@@ -69,9 +69,11 @@ npm run demo:bridge
 ## Notes
 - `blake2b224()` now uses a strict Blake2b-224 implementation via `@noble/hashes`.
 - Packet encode/decode, checksum validation, fragmentation, hash length checks, bridge acknowledgment flow, bridge multi-packet fragment replay, discovery request/response mapping, and canonical wire fixtures are covered by tests.
-- `createLevisBridge()` spins up a small `ws://` bridge that decodes incoming packets, returns an acknowledgment packet by default, and can replay ordered multi-packet responses when `onPacket()` returns an array.
+- `createLevisBridge()` spins up a small `ws://` bridge that decodes incoming packets, returns an acknowledgment packet by default, serializes same-socket async handling so responses stay in request order, can replay ordered multi-packet responses when `onPacket()` returns an array, and now cleanly rejects the pinned legacy Go LiMP request/ack captures from `research/external/levis` without stack-trace spam.
+- Bridge handler semantics are explicit: returning `undefined` from `onPacket()` falls back to the default ACK, while returning `[]` suppresses any response.
 - `demo/browser-demo.html` is a minimal browser-facing page for driving the compiled `LevisBrowserClient` against the local bridge.
 - `fixtures/request-v1.json`, `fixtures/ack-v1.json`, `fixtures/discovery-request-v1.json`, `fixtures/discovery-response-v1.json`, and `fixtures/response-fragments-v1.json` provide stable packet captures for interoperability checks.
+- `fixtures/legacy-go-confirmable-get-v1.json` and `fixtures/legacy-go-ack-v1.json` pin the legacy Go LiMP request/ack wire boundary from `research/external/levis`; they are expected to be rejected by the modern TS codec/bridge until an explicit adapter path exists.
 
 ## Next tasks
 1. Extend bridge behavior beyond default acknowledgments with richer interest routing and bridge-side fragment generation helpers.

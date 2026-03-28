@@ -1,0 +1,17 @@
+{
+  "name": "legacy-go-confirmable-get-v1",
+  "sourceRepoPath": "research/external/levis",
+  "sourceFiles": [
+    "levis/message.go",
+    "examples/tcp/client/levis_client.go"
+  ],
+  "wireFormat": "legacy-go-limp-v1",
+  "headerBytes": 2,
+  "version": 1,
+  "type": "Confirmable",
+  "code": "GET",
+  "contentFormat": "AppJSON",
+  "messageId": 255,
+  "payloadUtf8": "{'data': ''}",
+  "packetHex": "41ff7b2764617461273a2027277d"
+}

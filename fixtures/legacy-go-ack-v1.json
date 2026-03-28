@@ -1,0 +1,17 @@
+{
+  "name": "legacy-go-ack-v1",
+  "sourceRepoPath": "research/external/levis",
+  "sourceFiles": [
+    "levis/message.go",
+    "examples/tcp/server/levis_server.go"
+  ],
+  "wireFormat": "legacy-go-limp-v1",
+  "headerBytes": 2,
+  "version": 1,
+  "type": "Acknowledgement",
+  "code": "POST",
+  "contentFormat": "AppJSON",
+  "messageId": 255,
+  "payloadUtf8": "{'data': ''}",
+  "packetHex": "65ff7b2764617461273a2027277d"
+}
