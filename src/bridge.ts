@@ -1,15 +1,26 @@
 import { WebSocketServer, type RawData, WebSocket } from "ws";
 
 import { decodePacket, encodePacket } from "./codec.js";
+import {
+  createLegacyLiMPv1Ack,
+  decodeLegacyLiMPv1Packet,
+  encodeLegacyLiMPv1Packet,
+  isLegacyLiMPv1RequestAckEchoSubset,
+} from "./legacy-codec.js";
 import type { LevisPacket } from "./types.js";
 import { MessageType } from "./types.js";
 
 export type LevisBridgePacketResponse = LevisPacket | LevisPacket[] | void;
 
+export interface LevisBridgeCompatOptions {
+  legacyGoLiMPv1RequestAckEcho?: boolean;
+}
+
 export interface LevisBridgeOptions {
   port?: number;
   host?: string;
   ackPayload?: string | Uint8Array;
+  compat?: LevisBridgeCompatOptions;
   onPacket?: (packet: LevisPacket) => Promise<LevisBridgePacketResponse> | LevisBridgePacketResponse;
   logger?: Pick<Console, "log" | "error">;
 }
@@ -54,13 +65,39 @@ function normalizeResponses(
   return Array.isArray(resolved) ? resolved : [resolved];
 }
 
+const PINNED_LEGACY_LIMP_CONFIRMABLE_GET_HEX = "41ff7b2764617461273a2027277d";
 const PINNED_LEGACY_LIMP_CAPTURE_HEX = new Set([
-  "41ff7b2764617461273a2027277d",
+  PINNED_LEGACY_LIMP_CONFIRMABLE_GET_HEX,
   "65ff7b2764617461273a2027277d",
 ]);
 
 function isPinnedLegacyLiMPFrame(bytes: Uint8Array, error: unknown): boolean {
   return error instanceof Error && error.message === "packet too short" && PINNED_LEGACY_LIMP_CAPTURE_HEX.has(Buffer.from(bytes).toString("hex"));
+}
+
+function maybeCreatePinnedLegacyLiMPCompatAck(
+  bytes: Uint8Array,
+  error: unknown,
+  options: LevisBridgeOptions,
+): Uint8Array | undefined {
+  if (!(error instanceof Error) || error.message !== "packet too short") {
+    return undefined;
+  }
+
+  if (!options.compat?.legacyGoLiMPv1RequestAckEcho) {
+    return undefined;
+  }
+
+  if (Buffer.from(bytes).toString("hex") !== PINNED_LEGACY_LIMP_CONFIRMABLE_GET_HEX) {
+    return undefined;
+  }
+
+  const legacyPacket = decodeLegacyLiMPv1Packet(bytes);
+  if (!isLegacyLiMPv1RequestAckEchoSubset(legacyPacket)) {
+    return undefined;
+  }
+
+  return encodeLegacyLiMPv1Packet(createLegacyLiMPv1Ack(legacyPacket));
 }
 
 export async function createLevisBridge(options: LevisBridgeOptions = {}): Promise<LevisBridgeServer> {
@@ -99,6 +136,15 @@ export async function createLevisBridge(options: LevisBridgeOptions = {}): Promi
             socket.send(encodePacket(response));
           }
         } catch (error) {
+          const legacyCompatAck = maybeCreatePinnedLegacyLiMPCompatAck(bytes, error, options);
+          if (legacyCompatAck) {
+            if (closing || socket.readyState !== WebSocket.OPEN) {
+              return;
+            }
+            socket.send(legacyCompatAck);
+            return;
+          }
+
           if (isPinnedLegacyLiMPFrame(bytes, error)) {
             logger.error(`levis-bridge rejected pinned legacy Go LiMP frame (2-byte header, ${bytes.length} total bytes)`);
             return;

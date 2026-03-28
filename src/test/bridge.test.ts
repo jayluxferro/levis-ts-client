@@ -283,6 +283,33 @@ test("bridge supports canonical discovery request/response mapping", async () =>
   }
 });
 
+test("bridge legacy compat echoes the pinned legacy Go LiMP request as the exact ack fixture", async () => {
+  const request = loadFixture<LegacyPacketFixture>("legacy-go-confirmable-get-v1");
+  const ack = loadFixture<LegacyPacketFixture>("legacy-go-ack-v1");
+  const errors: unknown[][] = [];
+  const bridge = await createLevisBridge({
+    port: 0,
+    compat: {
+      legacyGoLiMPv1RequestAckEcho: true,
+    },
+    logger: {
+      log() {},
+      error(...args: unknown[]) {
+        errors.push(args);
+      },
+    },
+  });
+
+  try {
+    const responseBytes = await collectSingleBinaryResponse(bridge.port, hexToBytes(request.packetHex));
+
+    assert.equal(Buffer.from(responseBytes).toString("hex"), ack.packetHex);
+    assert.deepEqual(errors, []);
+  } finally {
+    await bridge.close();
+  }
+});
+
 test("bridge cleanly rejects pinned legacy Go LiMP request and ack frames", async () => {
   const fixtures = [
     loadFixture<LegacyPacketFixture>("legacy-go-confirmable-get-v1"),
