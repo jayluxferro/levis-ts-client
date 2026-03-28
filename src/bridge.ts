@@ -4,11 +4,13 @@ import { decodePacket, encodePacket } from "./codec.js";
 import type { LevisPacket } from "./types.js";
 import { MessageType } from "./types.js";
 
+export type LevisBridgePacketResponse = LevisPacket | LevisPacket[] | void;
+
 export interface LevisBridgeOptions {
   port?: number;
   host?: string;
   ackPayload?: string | Uint8Array;
-  onPacket?: (packet: LevisPacket) => Promise<LevisPacket | void> | LevisPacket | void;
+  onPacket?: (packet: LevisPacket) => Promise<LevisBridgePacketResponse> | LevisBridgePacketResponse;
   logger?: Pick<Console, "log" | "error">;
 }
 
@@ -43,6 +45,15 @@ function defaultAck(packet: LevisPacket, ackPayload?: string | Uint8Array): Levi
   };
 }
 
+function normalizeResponses(
+  packet: LevisPacket,
+  response: LevisBridgePacketResponse | null,
+  ackPayload?: string | Uint8Array,
+): LevisPacket[] {
+  const resolved = response ?? defaultAck(packet, ackPayload);
+  return Array.isArray(resolved) ? resolved : [resolved];
+}
+
 export async function createLevisBridge(options: LevisBridgeOptions = {}): Promise<LevisBridgeServer> {
   const wss = new WebSocketServer({
     host: options.host ?? "127.0.0.1",
@@ -56,8 +67,10 @@ export async function createLevisBridge(options: LevisBridgeOptions = {}): Promi
 
       try {
         const packet = decodePacket(toUint8Array(raw));
-        const response = (await options.onPacket?.(packet)) ?? defaultAck(packet, options.ackPayload);
-        socket.send(encodePacket(response));
+        const responses = normalizeResponses(packet, await options.onPacket?.(packet), options.ackPayload);
+        for (const response of responses) {
+          socket.send(encodePacket(response));
+        }
       } catch (error) {
         logger.error("levis-bridge packet handling failed", error);
       }

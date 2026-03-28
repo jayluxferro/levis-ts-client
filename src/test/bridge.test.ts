@@ -18,13 +18,85 @@ interface PacketFixture {
   payloadUtf8: string;
 }
 
+interface FragmentFixture {
+  name: string;
+  ndnPayloadHashHex: string;
+  msgType: number;
+  mtu: number;
+  headerBytes: number;
+  payloadUtf8: string;
+  optionalDataHex: string;
+  fragmentCount: number;
+  fragmentPacketHex: string[];
+  reassembledPacketHex: string;
+}
+
 function hexToBytes(hex: string): Uint8Array {
   return Uint8Array.from(Buffer.from(hex, "hex"));
+}
+
+function rawDataToBytes(data: RawData): Uint8Array {
+  return data instanceof Uint8Array ? data : Array.isArray(data) ? Buffer.concat(data) : new Uint8Array(data);
 }
 
 function loadFixture<T>(name: string): T {
   const url = new URL(`../../fixtures/${name}.json`, import.meta.url);
   return JSON.parse(readFileSync(url, "utf8")) as T;
+}
+
+async function collectBinaryResponses(
+  bridgePort: number,
+  requestBytes: Uint8Array,
+  settleMs = 100,
+  timeoutMs = 500,
+): Promise<Uint8Array[]> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${bridgePort}`);
+    const responses: Uint8Array[] = [];
+    let idleTimer: NodeJS.Timeout | undefined;
+    let timeoutTimer: NodeJS.Timeout | undefined;
+    let finished = false;
+
+    const finish = (error?: Error) => {
+      if (finished) return;
+      finished = true;
+      if (idleTimer) clearTimeout(idleTimer);
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      ws.removeAllListeners();
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+        ws.close();
+      }
+
+      if (error) {
+        reject(error);
+        return;
+      }
+
+      resolve(responses);
+    };
+
+    const scheduleIdleFinish = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => finish(), settleMs);
+    };
+
+    ws.on("open", () => {
+      ws.send(requestBytes);
+      timeoutTimer = setTimeout(() => finish(), timeoutMs);
+    });
+
+    ws.on("message", (data: RawData, isBinary: boolean) => {
+      if (!isBinary) {
+        finish(new Error("expected binary bridge response"));
+        return;
+      }
+
+      responses.push(rawDataToBytes(data));
+      scheduleIdleFinish();
+    });
+
+    ws.on("error", (error) => finish(error));
+  });
 }
 
 test("bridge acknowledges valid binary packets", async () => {
@@ -99,6 +171,29 @@ test("bridge response matches canonical acknowledgment fixture", async () => {
     assert.equal(decoded.seqNum, ack.seqNum);
     assert.equal(decoded.seqLen, ack.seqLen);
     assert.equal(new TextDecoder().decode(decoded.optionalData), ack.payloadUtf8);
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("bridge replays canonical response fragments as separate binary websocket messages", async () => {
+  const request = loadFixture<PacketFixture>("request-v1");
+  const fragments = loadFixture<FragmentFixture>("response-fragments-v1");
+  const fragmentPackets = fragments.fragmentPacketHex.map((packetHex) => decodePacket(hexToBytes(packetHex)));
+  const bridge = await createLevisBridge({
+    port: 0,
+    logger: { log() {}, error() {} },
+    onPacket: () => fragmentPackets,
+  });
+
+  try {
+    const responseBytes = await collectBinaryResponses(bridge.port, hexToBytes(request.packetHex));
+
+    assert.equal(responseBytes.length, fragments.fragmentCount);
+    assert.deepEqual(
+      responseBytes.map((bytes) => Buffer.from(bytes).toString("hex")),
+      fragments.fragmentPacketHex,
+    );
   } finally {
     await bridge.close();
   }
