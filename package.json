@@ -1,7 +1,7 @@
 {
-  "name": "@sperix/levis-ts-client",
-  "version": "0.1.0",
-  "description": "TypeScript browser/client library for Levis LiMP packet encoding, decoding, fragmentation, and reassembly.",
+  "name": "@jayluxferro/levis-ts-client",
+  "version": "0.2.0",
+  "description": "TypeScript browser & Node.js library for the Levis content-centric P2P protocol — 39-byte wire format, FlowState, AuthenticatedChannel, UDP/TCP transports.",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
