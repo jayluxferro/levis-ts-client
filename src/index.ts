@@ -6,3 +6,7 @@ export * from "./legacy-codec.js";
 export * from "./fragmentation.js";
 export * from "./client.js";
 export * from "./bridge.js";
+export * from "./flow.js";
+export * from "./auth.js";
+export * from "./builder.js";
+export * from "./resilience.js";
