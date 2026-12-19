@@ -8,5 +8,6 @@ export * from "./client.js";
 export * from "./bridge.js";
 export * from "./flow.js";
 export * from "./auth.js";
+export * from "./secure-channel.js";
 export * from "./builder.js";
 export * from "./resilience.js";
