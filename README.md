@@ -10,7 +10,7 @@ TypeScript browser & Node.js library for the Levis content-centric P2P protocol.
 
 - **Wire format** — `encodePacket()` / `decodePacket()` with RFC 1071 internet checksum
 - **FlowState** — 18-rule state machine (timeout tracking, retry budget, completed-flow replay cache)
-- **AuthenticatedChannel** — HMAC-SHA256 envelope with nonce replay protection (sliding window)
+- **AuthenticatedChannel & BinarySecureChannel** — Reference HMAC-SHA256 JSON envelope + production +33 B ChaCha20-Poly1305 AEAD envelope (`BinarySecureChannel`) with 64-bit RFC 6479 sliding-window replay protection
 - **Packet builders** — `contentHash()`, `buildDiscovery()`, `buildRequest()`, `buildResponse()`, `buildAck()`
 - **Fragmentation** — MTU-aware split/reassemble (`fragmentPacket` / `reassembleFragments`)
 - **UDP multicast transport** — `UdpTransport` for discovery and broadcast (Node `dgram`)
@@ -18,8 +18,8 @@ TypeScript browser & Node.js library for the Levis content-centric P2P protocol.
 - **WebSocket bridge** — `createLevisBridge()` for browser↔Node protocol integration
 - **Browser client** — `LevisBrowserClient` for in-browser Levis over WebSocket
 - **Legacy LiMP v1 adapter** — Pinned 2-byte-header compat codec (read-only boundary)
-- **Stress matrix** — Deterministic scenario runner matching cross-language JSON schema
-- **48 tests** — FlowState (15), Auth (5), Bridge (13), Codec/Frag (8), Legacy (6)
+- **Stress matrix** — Deterministic 8-scenario runner matching cross-language JSON schema
+- **51 tests** — FlowState (15), Auth (5), BinarySecureChannel AEAD (2), Bridge (13), Codec/Frag (10), Legacy (6)
 
 ## Install
 
@@ -74,14 +74,20 @@ client.close();
 server.close();
 ```
 
-## Authenticated Channel
+## AuthenticatedChannel & BinarySecureChannel (AEAD)
 
 ```ts
-import { AuthenticatedChannel } from "@jayluxferro/levis-ts-client";
+import { AuthenticatedChannel, BinarySecureChannel } from "@jayluxferro/levis-ts-client";
 
+// Reference HMAC-SHA256 JSON envelope
 const channel = new AuthenticatedChannel({ secret: "shared-key", channelId: "lan-a" });
 const envelope = channel.encode(packet, "nonce-1");
 const decoded = channel.decode(envelope);   // verifies MAC, checks replay
+
+// Production +33 B ChaCha20-Poly1305 AEAD envelope with 64-bit replay window
+const secure = new BinarySecureChannel({ secret: "shared-key", channelId: "lan-a" });
+const sealed = secure.seal(packet, 1n);     // exact +33 B overhead
+const opened = secure.open(sealed);         // verifies AEAD tag + sliding window
 ```
 
 ## Validation
@@ -89,7 +95,7 @@ const decoded = channel.decode(envelope);   // verifies MAC, checks replay
 ```bash
 npm run check          # TypeScript strict type-check
 npm run build          # Compile
-npm test               # 48 tests (FlowState, Auth, Bridge, Codec, Legacy)
+npm test               # 51 tests (FlowState, Auth, BinarySecureChannel, Bridge, Codec, Legacy)
 npm run demo:packet    # Encode/decode round-trip demo
 npm run demo:bridge    # WebSocket bridge server
 ```
@@ -105,6 +111,7 @@ src/
 ├── fragmentation.ts    # Fragment / reassemble
 ├── flow.ts             # FlowState (18-rule state machine)
 ├── auth.ts             # AuthenticatedChannel (HMAC-SHA256 envelope)
+├── secure-channel.ts   # BinarySecureChannel (+33 B ChaCha20-Poly1305 AEAD + 64-bit replay window)
 ├── builder.ts          # Packet factories (buildDiscovery, buildRequest, ...)
 ├── resilience.ts       # Stress matrix runner + CLI
 ├── client.ts           # LevisBrowserClient (WebSocket)
@@ -116,6 +123,7 @@ src/
 ├── test/
 │   ├── flow.test.ts    # 15 FlowState scenarios
 │   ├── auth.test.ts    # 5 auth tests
+│   ├── secure-channel.test.ts # BinarySecureChannel AEAD & replay tests
 │   ├── codec.test.ts   # Wire format round-trips
 │   ├── bridge.test.ts  # WebSocket bridge integration
 │   └── legacy.test.ts  # LiMP v1 compat boundary
@@ -132,7 +140,7 @@ This library is part of the converged Levis protocol family. All three implement
 - Identical 39-byte binary header
 - Same Blake2b-224 content hashing
 - Same FlowState semantics (18 rules)
-- Same AuthenticatedChannel envelope format
-- Structurally identical stress matrix JSON output
+- Same `AuthenticatedChannel` and +33 B `BinarySecureChannel` AEAD wire formats (8 golden `.bin` fixtures verified bit-for-bit)
+- Structurally identical 8-scenario stress matrix JSON output
 
 A packet encoded in TypeScript is byte-for-byte decodable in Python and Go.
