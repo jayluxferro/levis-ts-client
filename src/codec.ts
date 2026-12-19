@@ -28,7 +28,7 @@ export function encodePacket(packet: LevisPacket): Uint8Array {
 
   if (packet.optionalData) out.set(packet.optionalData, off);
 
-  const csum = internetChecksum16(out);
+  const csum = internetChecksum16(out.subarray(0, 37));
   view.setUint16(28 + 1 + 4 + 4, csum, false);
 
   return out;
@@ -48,10 +48,7 @@ export function decodePacket(bytes: Uint8Array): LevisPacket {
   const checksum = view.getUint16(37, false);
   const optionalData = bytes.length > FIXED_HEADER_LEN ? bytes.slice(FIXED_HEADER_LEN) : undefined;
 
-  const verify = bytes.slice();
-  const vv = new DataView(verify.buffer, verify.byteOffset, verify.byteLength);
-  vv.setUint16(37, 0, false);
-  const computed = internetChecksum16(verify);
+  const computed = internetChecksum16(bytes.subarray(0, 37));
   if (computed !== checksum) {
     throw new Error(`checksum mismatch: expected ${checksum}, got ${computed}`);
   }

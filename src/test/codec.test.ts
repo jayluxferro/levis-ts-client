@@ -97,7 +97,7 @@ test("encode/decode round-trip preserves packet fields", async () => {
   assert.deepEqual(Array.from(decoded.optionalData ?? new Uint8Array()), Array.from(packet.optionalData ?? new Uint8Array()));
 });
 
-test("decode rejects tampered packet checksum", async () => {
+test("decode rejects tampered header checksum", async () => {
   const encoded = encodePacket({
     ndnPayloadHash: await blake2b224("tamper-check"),
     msgType: MessageType.Request,
@@ -107,7 +107,7 @@ test("decode rejects tampered packet checksum", async () => {
     optionalData: new TextEncoder().encode("abc")
   });
 
-  encoded[encoded.length - 1] ^= 0xff;
+  encoded[0] ^= 0xff;
 
   assert.throws(() => decodePacket(encoded), /checksum mismatch/);
 });
@@ -186,4 +186,37 @@ test("legacy Go LiMP request and ack fixtures are rejected by the modern TS code
     const fixture = loadFixture<LegacyPacketFixture>(fixtureName);
     assert.throws(() => decodePacket(hexToBytes(fixture.packetHex)), /packet too short/);
   }
+});
+
+test("reassemble rejects hash, type, and trailing fragment mismatches", async () => {
+  const payload = new TextEncoder().encode("y".repeat(200));
+  const packet = {
+    ndnPayloadHash: await blake2b224("ndn/local/sensor"),
+    msgType: MessageType.Response,
+    seqNum: 0,
+    seqLen: 1,
+    checksum: 0,
+    optionalData: payload,
+  };
+  const fragments = fragmentPacket(packet, { mtu: 100 });
+  assert.ok(fragments.length >= 2);
+
+  // Trailing missing fragment
+  assert.throws(() => reassembleFragments(fragments.slice(0, -1)), /missing fragments/);
+
+  // Hash mismatch on fragment 1
+  const badHashFrag = decodePacket(fragments[1]);
+  badHashFrag.ndnPayloadHash = await blake2b224("ndn/local/other");
+  assert.throws(
+    () => reassembleFragments([fragments[0], encodePacket(badHashFrag), ...fragments.slice(2)]),
+    /ndnPayloadHash mismatch/,
+  );
+
+  // Message type mismatch on fragment 1
+  const badTypeFrag = decodePacket(fragments[1]);
+  badTypeFrag.msgType = MessageType.Request;
+  assert.throws(
+    () => reassembleFragments([fragments[0], encodePacket(badTypeFrag), ...fragments.slice(2)]),
+    /msgType mismatch/,
+  );
 });

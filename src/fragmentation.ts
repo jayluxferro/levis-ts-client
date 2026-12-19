@@ -31,12 +31,22 @@ export function reassembleFragments(frags: Uint8Array[]): LevisPacket {
   if (frags.length === 0) throw new Error("no fragments");
 
   const decoded = frags.map(decodePacket).sort((a, b) => a.seqNum - b.seqNum);
-  const expected = decoded[0].seqLen;
-  if (decoded.length !== expected) throw new Error("missing fragments");
+  const base = decoded[0];
+  const expected = base.seqLen;
 
   for (let i = 0; i < decoded.length; i++) {
-    if (decoded[i].seqNum !== i) throw new Error(`fragment gap at ${i}`);
+    const frag = decoded[i];
+    if (frag.seqNum !== i) throw new Error(`fragment gap at ${i}`);
+    if (frag.seqLen !== expected) throw new Error(`fragment ${i} seqLen mismatch`);
+    if (frag.msgType !== base.msgType) throw new Error(`fragment ${i} msgType mismatch`);
+    if (
+      frag.ndnPayloadHash.length !== base.ndnPayloadHash.length ||
+      frag.ndnPayloadHash.some((b, idx) => b !== base.ndnPayloadHash[idx])
+    ) {
+      throw new Error(`fragment ${i} ndnPayloadHash mismatch`);
+    }
   }
+  if (expected < 1 || decoded.length !== expected) throw new Error("missing fragments");
 
   const totalLen = decoded.reduce((n, d) => n + (d.optionalData?.length ?? 0), 0);
   const payload = new Uint8Array(totalLen);
@@ -47,7 +57,6 @@ export function reassembleFragments(frags: Uint8Array[]): LevisPacket {
     off += part.length;
   }
 
-  const base = decoded[0];
   return {
     ...base,
     seqNum: 0,

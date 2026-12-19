@@ -6,6 +6,41 @@ import type { LevisPacket } from "./types.js";
 import { MessageType } from "./types.js";
 
 const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+function canonicalJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalJsonValue);
+  }
+  if (value !== null && typeof value === "object") {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      sorted[key] = canonicalJsonValue((value as Record<string, unknown>)[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+function canonicalJsonString(value: unknown): string {
+  return JSON.stringify(canonicalJsonValue(value));
+}
+
+function canonicalKind(msgType: MessageType): string {
+  switch (msgType) {
+    case MessageType.DiscoveryRequest:
+    case MessageType.DiscoveryResponse:
+      return "discovery";
+    case MessageType.Request:
+      return "request";
+    case MessageType.Response:
+      return "response";
+    case MessageType.Acknowledgment:
+      return "ack";
+    default:
+      return "unknown";
+  }
+}
 
 // ---------------------------------------------------------------------------
 interface TimedPacket {
@@ -21,23 +56,57 @@ interface Scenario {
   maxRetries?: number;
 }
 
+function roundHalfToEven(value: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  const scaled = value * factor;
+  const floored = Math.floor(scaled);
+  const diff = scaled - floored;
+  const eps = 1e-12;
+  if (Math.abs(diff - 0.5) < eps) {
+    return (floored % 2 === 0 ? floored : floored + 1) / factor;
+  }
+  return Math.round(scaled) / factor;
+}
+
 // ---------------------------------------------------------------------------
 function packetWireMetrics(packet: LevisPacket): Record<string, unknown> {
   const levisBytes = encodePacket(packet).length;
-  // Reference JSON size for comparison.
-  const jsonRef = textEncoder.encode(JSON.stringify({
-    kind: MessageType[packet.msgType] ?? "unknown",
-    name: Array.from(packet.ndnPayloadHash).map(b => b.toString(16).padStart(2, "0")).join(""),
-    seq: packet.seqNum,
-    payload: packet.optionalData ? JSON.parse(new TextDecoder().decode(packet.optionalData)) : {},
-  }, Object.keys({ kind: "", name: "", seq: 0, payload: {} }).sort()));
+  const kind = canonicalKind(packet.msgType);
+  // Reference JSON size for comparison (canonical JSON of core fields).
+  const jsonRef = textEncoder.encode(
+    canonicalJsonString({
+      kind,
+      name: Array.from(packet.ndnPayloadHash).map(b => b.toString(16).padStart(2, "0")).join(""),
+      seq: packet.seqNum,
+      payload: packet.optionalData ? JSON.parse(textDecoder.decode(packet.optionalData)) : {},
+    }),
+  );
   const jsonBytes = jsonRef.length;
   const bytesSaved = jsonBytes - levisBytes;
   const reductionRatio = jsonBytes ? Math.round((bytesSaved / jsonBytes) * 10000) / 10000 : 0;
   return {
-    kind: MessageType[packet.msgType] ?? "unknown",
+    kind,
     json_bytes: jsonBytes,
     binary_bytes: levisBytes,
+    bytes_saved: bytesSaved,
+    reduction_ratio: reductionRatio,
+  };
+}
+
+function scenarioWireMetrics(scenario: Scenario): Record<string, unknown> {
+  let jsonTotal = 0;
+  let binaryTotal = 0;
+  for (const tp of scenario.packets) {
+    const m = packetWireMetrics(tp.packet);
+    jsonTotal += m.json_bytes as number;
+    binaryTotal += m.binary_bytes as number;
+  }
+  const bytesSaved = jsonTotal - binaryTotal;
+  const reductionRatio = jsonTotal ? Math.round((bytesSaved / jsonTotal) * 10000) / 10000 : 0;
+  return {
+    scenario: scenario.name,
+    json_wire_bytes: jsonTotal,
+    binary_wire_bytes: binaryTotal,
     bytes_saved: bytesSaved,
     reduction_ratio: reductionRatio,
   };
@@ -220,7 +289,7 @@ export async function runStressMatrix() {
     }
     scenarios.push({
       name: `loss_budget_${lossBudget}`,
-      description: `Deterministic stress case with ${lossBudget} consecutive response losses.`,
+      description: `Deterministic stress case with ${lossBudget} consecutive response losses before recovery or timeout.`,
       packets,
     });
   }
@@ -238,7 +307,7 @@ export async function runStressMatrix() {
     },
     {
       name: "conflicting_duplicate_after_retry",
-      description: "After a retry succeeds, a conflicting duplicate response is rejected.",
+      description: "After a retry succeeds, a conflicting duplicate response is rejected as poisoning.",
       packets: [
         { packet: await buildRequest(name, 31, "telemetry/latest", fixtureFlowId(31)), tick: 1 },
         { packet: await buildRequest(name, 31, "telemetry/latest", fixtureFlowId(31)), tick: 5 },
@@ -248,7 +317,7 @@ export async function runStressMatrix() {
     },
     {
       name: "stale_replayed_response_after_completion",
-      description: "A response replayed after flow completion is rejected.",
+      description: "A response replayed after the flow completed is rejected from the bounded completed-flow cache.",
       packets: [
         { packet: await buildRequest(name, 32, "telemetry/latest", fixtureFlowId(32, "a")), tick: 1 },
         { packet: await buildResponse(name, 32, "temperature=25.0", fixtureFlowId(32, "a")), tick: 2 },
@@ -258,7 +327,7 @@ export async function runStressMatrix() {
     },
     {
       name: "stale_response_old_flow_against_seq_reuse",
-      description: "A stale response from an old flow is rejected when seq is reused.",
+      description: "A stale response from an older completed flow is rejected even when a new flow reuses the same sequence with a distinct identity.",
       packets: [
         { packet: await buildRequest(name, 33, "telemetry/latest", fixtureFlowId(33, "a")), tick: 1 },
         { packet: await buildResponse(name, 33, "temperature=25.0", fixtureFlowId(33, "a")), tick: 2 },
@@ -273,7 +342,10 @@ export async function runStressMatrix() {
   const summary: Record<string, number> = { completed: 0, rejected: 0, timed_out: 0 };
   let maxConsecutiveLossesTolerated = 0;
   const latencyTrace: Record<string, unknown>[] = [];
+  const manuscriptTable: Record<string, unknown>[] = [];
   const wireTrace: Record<string, unknown>[] = [];
+  const completedLatencies: number[] = [];
+  const completedPacketCounts: number[] = [];
 
   for (const scenario of scenarios) {
     const result = await runScenario(scenario);
@@ -282,14 +354,24 @@ export async function runStressMatrix() {
         scenario.packets.slice(0, i).some(
           prev => prev.packet.msgType === MessageType.Request &&
             prev.packet.optionalData && p.packet.optionalData &&
-            JSON.parse(new TextDecoder().decode(prev.packet.optionalData)).flow_id ===
-            JSON.parse(new TextDecoder().decode(p.packet.optionalData)).flow_id
+            JSON.parse(textDecoder.decode(prev.packet.optionalData)).flow_id ===
+            JSON.parse(textDecoder.decode(p.packet.optionalData)).flow_id
         )
     ).length;
     (result as Record<string, unknown>)["retry_count"] = retryCount;
     if (result["status"] === "timed_out") result["outcome"] = "timed_out";
     const outcome = result["outcome"] as string;
     if (outcome in summary) summary[outcome]++;
+
+    const metrics = result["metrics"] as Record<string, unknown>;
+    if (outcome === "completed") {
+      if (typeof metrics["completion_latency_ticks"] === "number") {
+        completedLatencies.push(metrics["completion_latency_ticks"] as number);
+      }
+      if (typeof metrics["packet_count"] === "number") {
+        completedPacketCounts.push(metrics["packet_count"] as number);
+      }
+    }
 
     if (scenario.name.startsWith("loss_budget_") && outcome === "completed") {
       maxConsecutiveLossesTolerated = Math.max(maxConsecutiveLossesTolerated, retryCount);
@@ -300,9 +382,26 @@ export async function runStressMatrix() {
         loss_budget: retryCount,
         retry_count: retryCount,
         outcome,
-        completion_latency_ticks: (result["metrics"] as Record<string, unknown>)["completion_latency_ticks"],
-        response_latency_ticks: (result["metrics"] as Record<string, unknown>)["response_latency_ticks"],
-        packet_count: (result["metrics"] as Record<string, unknown>)["packet_count"],
+        completion_latency_ticks: metrics["completion_latency_ticks"],
+        response_latency_ticks: metrics["response_latency_ticks"],
+        packet_count: metrics["packet_count"],
+      });
+      manuscriptTable.push({
+        loss_budget: retryCount,
+        outcome,
+        completion_latency_ticks: metrics["completion_latency_ticks"],
+        response_latency_ticks: metrics["response_latency_ticks"],
+        packet_count: metrics["packet_count"],
+      });
+      const wireMetrics = scenarioWireMetrics(scenario);
+      wireTrace.push({
+        scenario: scenario.name,
+        loss_budget: retryCount,
+        outcome,
+        json_wire_bytes: wireMetrics["json_wire_bytes"],
+        binary_wire_bytes: wireMetrics["binary_wire_bytes"],
+        bytes_saved: wireMetrics["bytes_saved"],
+        reduction_ratio: wireMetrics["reduction_ratio"],
       });
     }
     results.push(result);
@@ -316,6 +415,14 @@ export async function runStressMatrix() {
   ];
   const packetWireProfile = representativePackets.map(packetWireMetrics);
 
+  const avgCompletedLatency = completedLatencies.length
+    ? Math.round((completedLatencies.reduce((a, b) => a + b, 0) / completedLatencies.length) * 1000) / 1000
+    : null;
+  const maxCompletedLatency = completedLatencies.length ? Math.max(...completedLatencies) : null;
+  const avgCompletedPackets = completedPacketCounts.length
+    ? Math.round((completedPacketCounts.reduce((a, b) => a + b, 0) / completedPacketCounts.length) * 1000) / 1000
+    : null;
+
   return {
     generated_at: new Date().toISOString(),
     scenario_count: results.length,
@@ -326,12 +433,22 @@ export async function runStressMatrix() {
       timeout_steps: 3,
       max_retries: 2,
       latency_trace: latencyTrace,
+      manuscript_table: manuscriptTable,
     },
     transport_profile: {
       packet_encodings: packetWireProfile,
-      average_json_packet_bytes: Math.round(packetWireProfile.reduce((s, p) => s + (p.json_bytes as number), 0) / packetWireProfile.length * 1000) / 1000,
-      average_binary_packet_bytes: Math.round(packetWireProfile.reduce((s, p) => s + (p.binary_bytes as number), 0) / packetWireProfile.length * 1000) / 1000,
-      average_binary_reduction_ratio: Math.round(packetWireProfile.reduce((s, p) => s + (p.reduction_ratio as number), 0) / packetWireProfile.length * 10000) / 10000,
+      loss_budget_wire_trace: wireTrace,
+      average_json_packet_bytes: roundHalfToEven(packetWireProfile.reduce((s, p) => s + (p.json_bytes as number), 0) / packetWireProfile.length, 3),
+      average_binary_packet_bytes: roundHalfToEven(packetWireProfile.reduce((s, p) => s + (p.binary_bytes as number), 0) / packetWireProfile.length, 3),
+      average_binary_reduction_ratio: roundHalfToEven(packetWireProfile.reduce((s, p) => s + (p.reduction_ratio as number), 0) / packetWireProfile.length, 4),
+    },
+    manuscript_summary: {
+      completed_scenarios: summary.completed,
+      timed_out_scenarios: summary.timed_out,
+      rejected_scenarios: summary.rejected,
+      average_completed_latency_ticks: avgCompletedLatency,
+      max_completed_latency_ticks: maxCompletedLatency,
+      average_completed_packet_count: avgCompletedPackets,
     },
   };
 }
